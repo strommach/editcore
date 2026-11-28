@@ -343,6 +343,93 @@ size_t ec_doc_copy(const ec_doc *doc, size_t byte_offset, char *dst,
     return copied;
 }
 
+static bool ec_doc_matches_at(const ec_doc *doc, size_t byte_offset,
+                              const char *needle, size_t needle_len) {
+    ec_chunk_iter it;
+    ec_slice s;
+    size_t matched = 0;
+
+    if (ec_doc_iter_init(doc, byte_offset, needle_len, &it) != EC_OK) {
+        return false;
+    }
+    while (ec_doc_iter_next(&it, &s)) {
+        if (memcmp(s.ptr, needle + matched, s.len) != 0) {
+            return false;
+        }
+        matched += s.len;
+    }
+    return matched == needle_len;
+}
+
+ec_status ec_doc_find(const ec_doc *doc, size_t start_byte, const char *needle,
+                      size_t needle_len, size_t *out_match_byte) {
+    ec_chunk_iter it;
+    ec_slice s;
+    size_t slice_doc_off;
+    unsigned char first;
+    ec_status st;
+
+    if (doc == NULL || (needle == NULL && needle_len > 0)) {
+        return EC_ERR_INVALID_ARG;
+    }
+    if (start_byte > doc->total_bytes) {
+        return EC_ERR_OUT_OF_RANGE;
+    }
+    if (needle_len == 0) {
+        if (out_match_byte != NULL) {
+            *out_match_byte = start_byte;
+        }
+        return EC_OK;
+    }
+    if (needle_len > doc->total_bytes - start_byte) {
+        return EC_ERR_NOT_FOUND;
+    }
+
+    st = ec_doc_iter_init(doc, start_byte, doc->total_bytes - start_byte, &it);
+    if (st != EC_OK) {
+        return st;
+    }
+
+    first = (unsigned char)needle[0];
+    slice_doc_off = start_byte;
+
+    while (ec_doc_iter_next(&it, &s)) {
+        size_t off = 0;
+        while (off < s.len) {
+            const char *hit =
+                (const char *)memchr(s.ptr + off, (int)first, s.len - off);
+            size_t found_off;
+            size_t candidate;
+
+            if (hit == NULL) {
+                break;
+            }
+            found_off = (size_t)(hit - s.ptr);
+            candidate = slice_doc_off + found_off;
+
+            if (needle_len > doc->total_bytes - candidate) {
+                return EC_ERR_NOT_FOUND;
+            }
+
+            if (needle_len == 1 ||
+                (found_off + needle_len <= s.len
+                     ? memcmp(hit + 1, needle + 1, needle_len - 1) == 0
+                     : ec_doc_matches_at(doc, candidate + 1, needle + 1,
+                                         needle_len - 1))) {
+                if (out_match_byte != NULL) {
+                    *out_match_byte = candidate;
+                }
+                return EC_OK;
+            }
+
+            off = found_off + 1;
+        }
+        slice_doc_off += s.len;
+    }
+
+    return EC_ERR_NOT_FOUND;
+}
+
 /* --------------------------------------------------------------------------
  * UTF-8 navigation across piece boundaries
  * -------------------------------------------------------------------------- */

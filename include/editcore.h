@@ -155,6 +155,11 @@ bool ec_doc_iter_next(ec_chunk_iter *iter, ec_slice *out_slice);
 size_t ec_doc_copy(const ec_doc *doc, size_t byte_offset, char *dst,
                    size_t len);
 
+/* Zero-copy streaming literal byte search starting at start_byte.
+ * Returns EC_OK and writes match offset to out_match_byte, or EC_ERR_NOT_FOUND. */
+ec_status ec_doc_find(const ec_doc *doc, size_t start_byte, const char *needle,
+                      size_t needle_len, size_t *out_match_byte);
+
 /* UTF-8 codepoint navigation across piece boundaries. */
 size_t ec_doc_align_char(const ec_doc *doc, size_t byte_offset);
 size_t ec_doc_prev_char(const ec_doc *doc, size_t byte_offset);
@@ -278,6 +283,41 @@ void ec_marks_apply_delta(ec_mark_set *marks, const ec_edit_delta *delta);
 size_t ec_marks_query(const ec_mark_set *marks, ec_range range,
                       uint32_t ns_filter, bool filter_by_ns,
                       ec_extmark *out_buf, size_t out_cap);
+
+/* --------------------------------------------------------------------------
+ * Headless Viewport & Damage Tracking
+ * -------------------------------------------------------------------------- */
+
+typedef struct ec_view ec_view;
+
+typedef struct ec_damage {
+    bool dirty;
+    bool full_redraw;
+    size_t first_dirty_line;
+    size_t last_dirty_line; /* inclusive when dirty && !full_redraw */
+    uint64_t revision;
+} ec_damage;
+
+/* Creates a headless viewport subscribed to doc's change deltas. */
+ec_view *ec_view_create(ec_doc *doc, size_t width, size_t height);
+void ec_view_destroy(ec_view *view);
+
+void ec_view_resize(ec_view *view, size_t width, size_t height);
+void ec_view_scroll_to(ec_view *view, size_t top_line, size_t left_col);
+void ec_view_ensure_visible(ec_view *view, ec_pos pos, size_t margin_lines,
+                            size_t margin_cols);
+
+size_t ec_view_top_line(const ec_view *view);
+size_t ec_view_left_col(const ec_view *view);
+size_t ec_view_width(const ec_view *view);
+size_t ec_view_height(const ec_view *view);
+
+/* Half-open visible line range [start, end) clamped to doc line_count. */
+ec_range ec_view_visible_lines(const ec_view *view);
+
+/* Inspects or consumes accumulated damage state since the last render. */
+ec_damage ec_view_peek_damage(const ec_view *view);
+ec_damage ec_view_take_damage(ec_view *view);
 
 #ifdef __cplusplus
 }
