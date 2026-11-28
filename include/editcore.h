@@ -89,6 +89,80 @@ size_t ec_utf8_next_boundary(const char *buf, size_t len, size_t offset);
 /* Counts codepoints (including replacement steps for malformed bytes). */
 size_t ec_utf8_count_codepoints(const char *buf, size_t len);
 
+/* --------------------------------------------------------------------------
+ * Document (B-Tree Piece Table)
+ * -------------------------------------------------------------------------- */
+
+typedef struct ec_doc ec_doc;
+
+/* Optional release callback for zero-copy borrowed buffers (e.g., munmap). */
+typedef void (*ec_release_fn)(void *ctx, const char *data, size_t len);
+
+/* Zero-copy streaming iterator across document byte ranges. */
+typedef struct ec_chunk_iter {
+    const ec_doc *doc;
+    const void *node;
+    size_t piece_idx;
+    size_t piece_off;
+    size_t remaining;
+} ec_chunk_iter;
+
+/* Creates an empty document. Pass NULL for the default libc allocator. */
+ec_doc *ec_doc_create(const ec_allocator *alloc);
+
+/* Creates a document initialized with an owned copy of data[0..len). */
+ec_doc *ec_doc_create_from_bytes(const ec_allocator *alloc, const char *data,
+                                 size_t len);
+
+/* Creates a document referencing data[0..len) with zero copy.
+ * If release != NULL, release(release_ctx, data, len) is called on destroy. */
+ec_doc *ec_doc_create_borrowed(const ec_allocator *alloc, const char *data,
+                               size_t len, ec_release_fn release,
+                               void *release_ctx);
+
+void ec_doc_destroy(ec_doc *doc);
+
+/* Document metrics. Empty document has byte_len == 0 and line_count == 1. */
+size_t ec_doc_byte_len(const ec_doc *doc);
+size_t ec_doc_line_count(const ec_doc *doc);
+uint64_t ec_doc_revision(const ec_doc *doc);
+
+/* Coordinate conversion. Lines are delimited by '\n'.
+ * pos.line >= line_count returns EC_ERR_OUT_OF_RANGE.
+ * pos.col beyond line end clamps to the end of that line (before '\n'). */
+ec_status ec_doc_byte_to_pos(const ec_doc *doc, size_t byte_offset,
+                             ec_pos *out_pos);
+ec_status ec_doc_pos_to_byte(const ec_doc *doc, ec_pos pos, size_t *out_byte);
+
+/* Returns the byte range [start, end) of 0-based line.
+ * When include_newline is false, excludes the trailing '\n' if present. */
+ec_status ec_doc_line_range(const ec_doc *doc, size_t line,
+                            bool include_newline, ec_range *out_range);
+
+/* Core mutations. */
+ec_status ec_doc_insert(ec_doc *doc, size_t byte_offset, const char *data,
+                        size_t len);
+ec_status ec_doc_delete(ec_doc *doc, size_t byte_offset, size_t len);
+ec_status ec_doc_replace(ec_doc *doc, size_t byte_offset, size_t del_len,
+                         const char *data, size_t ins_len);
+
+/* Zero-copy streaming iteration over [byte_offset, byte_offset + len). */
+ec_status ec_doc_iter_init(const ec_doc *doc, size_t byte_offset, size_t len,
+                           ec_chunk_iter *out_iter);
+bool ec_doc_iter_next(ec_chunk_iter *iter, ec_slice *out_slice);
+
+/* Copies up to len bytes starting at byte_offset into dst. Returns bytes copied. */
+size_t ec_doc_copy(const ec_doc *doc, size_t byte_offset, char *dst,
+                   size_t len);
+
+/* UTF-8 codepoint navigation across piece boundaries. */
+size_t ec_doc_align_char(const ec_doc *doc, size_t byte_offset);
+size_t ec_doc_prev_char(const ec_doc *doc, size_t byte_offset);
+size_t ec_doc_next_char(const ec_doc *doc, size_t byte_offset);
+
+/* Verifies internal B-tree piece table invariants (intended for tests/fuzzing). */
+bool ec_doc_debug_validate(const ec_doc *doc);
+
 #ifdef __cplusplus
 }
 #endif
