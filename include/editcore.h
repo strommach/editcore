@@ -163,6 +163,46 @@ size_t ec_doc_next_char(const ec_doc *doc, size_t byte_offset);
 /* Verifies internal B-tree piece table invariants (intended for tests/fuzzing). */
 bool ec_doc_debug_validate(const ec_doc *doc);
 
+/* --------------------------------------------------------------------------
+ * Transactions, Edit Deltas & Linear Undo/Redo History
+ * -------------------------------------------------------------------------- */
+
+/* Incremental change notification (compatible with Tree-sitter TSInputEdit). */
+typedef struct ec_edit_delta {
+    size_t start_byte;
+    size_t old_end_byte;
+    size_t new_end_byte;
+    ec_pos start_pos;
+    ec_pos old_end_pos;
+    ec_pos new_end_pos;
+    uint64_t revision;
+} ec_edit_delta;
+
+typedef void (*ec_change_fn)(void *ctx, const ec_doc *doc,
+                             const ec_edit_delta *delta);
+
+/* Registers/unregisters change listeners notified after every mutation/undo/redo. */
+ec_status ec_doc_add_change_listener(ec_doc *doc, ec_change_fn fn, void *ctx,
+                                     uint32_t *out_id);
+ec_status ec_doc_remove_change_listener(ec_doc *doc, uint32_t listener_id);
+
+/* Atomic edit transactions. Multiple edits between begin/commit undo together. */
+ec_status ec_doc_tx_begin(ec_doc *doc);
+ec_status ec_doc_tx_commit(ec_doc *doc);
+ec_status ec_doc_tx_abort(ec_doc *doc);
+bool ec_doc_tx_active(const ec_doc *doc);
+
+/* Linear undo/redo stack (zero-copy piece history). */
+ec_status ec_doc_undo(ec_doc *doc);
+ec_status ec_doc_redo(ec_doc *doc);
+bool ec_doc_can_undo(const ec_doc *doc);
+bool ec_doc_can_redo(const ec_doc *doc);
+size_t ec_doc_undo_depth(const ec_doc *doc);
+size_t ec_doc_redo_depth(const ec_doc *doc);
+void ec_doc_history_clear(ec_doc *doc);
+/* max_entries == 0 means unlimited history. Default is 1024. */
+void ec_doc_history_set_limit(ec_doc *doc, size_t max_entries);
+
 #ifdef __cplusplus
 }
 #endif

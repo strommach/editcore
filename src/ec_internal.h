@@ -74,6 +74,32 @@ struct ec_node {
     } u;
 };
 
+typedef struct ec_edit_op {
+    size_t byte_offset;
+    ec_piece_vec removed;
+    ec_piece_vec inserted;
+    size_t removed_bytes;
+    size_t inserted_bytes;
+} ec_edit_op;
+
+typedef struct ec_tx_entry {
+    ec_edit_op *ops;
+    size_t len;
+    size_t cap;
+} ec_tx_entry;
+
+typedef struct ec_tx_stack {
+    ec_tx_entry *entries;
+    size_t len;
+    size_t cap;
+} ec_tx_stack;
+
+typedef struct ec_change_listener {
+    uint32_t id;
+    ec_change_fn fn;
+    void *ctx;
+} ec_change_listener;
+
 struct ec_doc {
     ec_allocator alloc;
 
@@ -96,6 +122,19 @@ struct ec_doc {
     size_t total_bytes;
     size_t total_lfs;
     uint64_t revision;
+
+    /* Transactions & linear undo/redo history. */
+    ec_tx_stack undo_stack;
+    ec_tx_stack redo_stack;
+    ec_tx_entry active_tx;
+    bool tx_active;
+    size_t history_limit;
+
+    /* Change delta listeners. */
+    ec_change_listener *listeners;
+    size_t listener_count;
+    size_t listener_cap;
+    uint32_t next_listener_id;
 };
 
 /* Counts '\n' bytes in data[0..len) using memchr. */
@@ -119,9 +158,10 @@ void ec_pt_destroy(ec_doc *doc);
 ec_status ec_pt_append_bytes(ec_doc *doc, const char *data, size_t len,
                              ec_piece_vec *out_pieces);
 
-/* Inserts raw bytes (with in-place sequential typing coalescing). */
+/* Inserts raw bytes (with in-place sequential typing coalescing).
+ * If out_inserted != NULL, appends the inserted piece descriptors. */
 ec_status ec_pt_insert_bytes(ec_doc *doc, size_t byte_offset, const char *data,
-                             size_t len);
+                             size_t len, ec_piece_vec *out_inserted);
 
 /* Inserts an array of existing pieces at byte_offset (zero-copy for undo/redo). */
 ec_status ec_pt_insert_pieces(ec_doc *doc, size_t byte_offset,
@@ -131,6 +171,13 @@ ec_status ec_pt_insert_pieces(ec_doc *doc, size_t byte_offset,
  * the exact deleted piece descriptors (zero-copy for undo/redo). */
 ec_status ec_pt_delete_range(ec_doc *doc, size_t byte_offset, size_t len,
                              ec_piece_vec *out_removed);
+
+/* History & delta notification internals. */
+void ec_history_init(ec_doc *doc);
+void ec_history_destroy(ec_doc *doc);
+ec_status ec_doc_apply_edit(ec_doc *doc, size_t byte_offset, size_t del_len,
+                            const char *data, size_t ins_len);
+void ec_doc_notify_delta(const ec_doc *doc, const ec_edit_delta *delta);
 
 /* Tree lookup helpers. */
 typedef struct ec_leaf_loc {

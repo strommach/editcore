@@ -779,7 +779,7 @@ ec_status ec_pt_insert_pieces(ec_doc *doc, size_t byte_offset,
 }
 
 ec_status ec_pt_insert_bytes(ec_doc *doc, size_t byte_offset, const char *data,
-                             size_t len) {
+                             size_t len, ec_piece_vec *out_inserted) {
     ec_piece_vec pieces;
     ec_status st;
 
@@ -803,7 +803,19 @@ ec_status ec_pt_insert_bytes(ec_doc *doc, size_t byte_offset, const char *data,
                 if (p->offset + p->len == page->used &&
                     page->cap - page->used >= len) {
                     size_t lfs = ec_count_lfs(data, len);
-                    memcpy(page->data + page->used, data, len);
+                    size_t write_off = page->used;
+                    if (out_inserted != NULL) {
+                        ec_piece desc;
+                        desc.buf_id = p->buf_id;
+                        desc.offset = write_off;
+                        desc.len = len;
+                        desc.lf_count = (uint32_t)lfs;
+                        st = ec_piece_vec_push(&doc->alloc, out_inserted, desc);
+                        if (st != EC_OK) {
+                            return st;
+                        }
+                    }
+                    memcpy(page->data + write_off, data, len);
                     page->used += len;
                     p->len += len;
                     p->lf_count += (uint32_t)lfs;
@@ -824,6 +836,15 @@ ec_status ec_pt_insert_bytes(ec_doc *doc, size_t byte_offset, const char *data,
     }
 
     st = ec_pt_insert_pieces(doc, byte_offset, pieces.items, pieces.len);
+    if (st == EC_OK && out_inserted != NULL) {
+        size_t i;
+        for (i = 0; i < pieces.len; i++) {
+            st = ec_piece_vec_push(&doc->alloc, out_inserted, pieces.items[i]);
+            if (st != EC_OK) {
+                break;
+            }
+        }
+    }
     ec_piece_vec_free(&doc->alloc, &pieces);
     return st;
 }

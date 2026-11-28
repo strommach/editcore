@@ -12,6 +12,7 @@ static ec_doc *ec_doc_alloc_base(const ec_allocator *alloc) {
     }
     memset(doc, 0, sizeof(ec_doc));
     doc->alloc = resolved;
+    ec_history_init(doc);
     return doc;
 }
 
@@ -95,6 +96,7 @@ void ec_doc_destroy(ec_doc *doc) {
         return;
     }
     alloc = doc->alloc;
+    ec_history_destroy(doc);
     ec_pt_destroy(doc);
     ec_free_mem(&alloc, doc, sizeof(ec_doc));
 }
@@ -216,38 +218,27 @@ ec_status ec_doc_pos_to_byte(const ec_doc *doc, ec_pos pos, size_t *out_byte) {
 
 ec_status ec_doc_insert(ec_doc *doc, size_t byte_offset, const char *data,
                         size_t len) {
-    ec_status st;
     if (doc == NULL || (data == NULL && len > 0)) {
         return EC_ERR_INVALID_ARG;
     }
     if (len == 0) {
         return byte_offset <= doc->total_bytes ? EC_OK : EC_ERR_OUT_OF_RANGE;
     }
-    st = ec_pt_insert_bytes(doc, byte_offset, data, len);
-    if (st == EC_OK) {
-        doc->revision++;
-    }
-    return st;
+    return ec_doc_apply_edit(doc, byte_offset, 0, data, len);
 }
 
 ec_status ec_doc_delete(ec_doc *doc, size_t byte_offset, size_t len) {
-    ec_status st;
     if (doc == NULL) {
         return EC_ERR_INVALID_ARG;
     }
     if (len == 0) {
         return byte_offset <= doc->total_bytes ? EC_OK : EC_ERR_OUT_OF_RANGE;
     }
-    st = ec_pt_delete_range(doc, byte_offset, len, NULL);
-    if (st == EC_OK) {
-        doc->revision++;
-    }
-    return st;
+    return ec_doc_apply_edit(doc, byte_offset, len, NULL, 0);
 }
 
 ec_status ec_doc_replace(ec_doc *doc, size_t byte_offset, size_t del_len,
                          const char *data, size_t ins_len) {
-    ec_status st;
     if (doc == NULL || (data == NULL && ins_len > 0)) {
         return EC_ERR_INVALID_ARG;
     }
@@ -258,20 +249,7 @@ ec_status ec_doc_replace(ec_doc *doc, size_t byte_offset, size_t del_len,
     if (del_len == 0 && ins_len == 0) {
         return EC_OK;
     }
-    if (del_len > 0) {
-        st = ec_pt_delete_range(doc, byte_offset, del_len, NULL);
-        if (st != EC_OK) {
-            return st;
-        }
-    }
-    if (ins_len > 0) {
-        st = ec_pt_insert_bytes(doc, byte_offset, data, ins_len);
-        if (st != EC_OK) {
-            return st;
-        }
-    }
-    doc->revision++;
-    return EC_OK;
+    return ec_doc_apply_edit(doc, byte_offset, del_len, data, ins_len);
 }
 
 /* --------------------------------------------------------------------------
