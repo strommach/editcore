@@ -166,30 +166,14 @@ ec_status ec_doc_byte_to_pos(const ec_doc *doc, size_t byte_offset,
 
 ec_status ec_doc_line_range(const ec_doc *doc, size_t line,
                             bool include_newline, ec_range *out_range) {
-    size_t line_count;
-    size_t start;
-    size_t end;
-
     if (doc == NULL || out_range == NULL) {
         return EC_ERR_INVALID_ARG;
     }
-    line_count = ec_doc_line_count(doc);
-    if (line >= line_count) {
+    if (line >= ec_doc_line_count(doc)) {
         return EC_ERR_OUT_OF_RANGE;
     }
 
-    start = ec_pt_line_start_byte(doc, line);
-    if (line + 1 < line_count) {
-        end = ec_pt_line_start_byte(doc, line + 1);
-        if (!include_newline && end > start) {
-            end--; /* exclude trailing '\n' */
-        }
-    } else {
-        end = doc->total_bytes;
-    }
-
-    out_range->start = start;
-    out_range->end = end;
+    ec_pt_line_range(doc, line, include_newline, out_range);
     return EC_OK;
 }
 

@@ -4,19 +4,36 @@
  * Newline scanning & piece helpers
  * -------------------------------------------------------------------------- */
 
+/* Portable, UB-free SWAR 64-bit newline counter (8 bytes/step, branchless). */
 size_t ec_count_lfs(const char *data, size_t len) {
     size_t count = 0;
-    const char *p = data;
-    size_t rem = len;
+    size_t i = 0;
 
-    while (rem > 0) {
-        const char *nl = (const char *)memchr(p, '\n', rem);
-        if (nl == NULL) {
-            break;
+    while (i + 8 <= len) {
+        uint64_t acc = 0;
+        size_t batch = (len - i) / 8;
+        size_t j;
+        if (batch > 31) {
+            batch = 31;
         }
-        count++;
-        rem -= (size_t)(nl - p) + 1;
-        p = nl + 1;
+        for (j = 0; j < batch; j++) {
+            uint64_t w;
+            uint64_t x;
+            uint64_t m;
+            memcpy(&w, data + i, sizeof(w));
+            i += 8;
+            x = w ^ 0x0A0A0A0A0A0A0A0AULL;
+            m = (x - 0x0101010101010101ULL) & ~x & 0x8080808080808080ULL;
+            acc += (m >> 7);
+        }
+        count += (size_t)((acc * 0x0101010101010101ULL) >> 56);
+    }
+
+    while (i < len) {
+        if (data[i] == '\n') {
+            count++;
+        }
+        i++;
     }
     return count;
 }
@@ -437,14 +454,63 @@ void ec_pt_find_byte(const ec_doc *doc, size_t byte_offset,
     }
 }
 
-size_t ec_pt_line_start_byte(const ec_doc *doc, size_t line) {
+static size_t ec_pt_find_nth_lf(const char *data, size_t len, size_t nth) {
+    size_t i = 0;
+    size_t seen = 0;
+
+    /* Fast SWAR scan 8 bytes at a time to locate the word containing nth '\n'. */
+    while (i + 8 <= len) {
+        uint64_t w;
+        uint64_t x;
+        uint64_t m;
+        size_t c;
+        memcpy(&w, data + i, sizeof(w));
+        x = w ^ 0x0A0A0A0A0A0A0A0AULL;
+        m = (x - 0x0101010101010101ULL) & ~x & 0x8080808080808080ULL;
+        if (m != 0) {
+            c = (size_t)(((m >> 7) * 0x0101010101010101ULL) >> 56);
+            if (seen + c >= nth) {
+                size_t k;
+                for (k = 0; k < 8; k++) {
+                    if (data[i + k] == '\n') {
+                        seen++;
+                        if (seen == nth) {
+                            return i + k;
+                        }
+                    }
+                }
+            }
+            seen += c;
+        }
+        i += 8;
+    }
+
+    while (i < len) {
+        if (data[i] == '\n') {
+            seen++;
+            if (seen == nth) {
+                return i;
+            }
+        }
+        i++;
+    }
+    return len;
+}
+
+static void ec_pt_locate_line_start(const ec_doc *doc, size_t line,
+                                    ec_leaf_loc *out_loc) {
     ec_node *cur = doc->root;
     size_t acc_bytes = 0;
     size_t acc_lines = 0;
     uint16_t i;
 
     if (line == 0 || doc->total_bytes == 0) {
-        return 0;
+        out_loc->leaf = doc->first_leaf;
+        out_loc->piece_idx = 0;
+        out_loc->piece_off = 0;
+        out_loc->bytes_before_piece = 0;
+        out_loc->lines_before_piece = 0;
+        return;
     }
 
     /* Find the piece containing the `line`-th '\n' (1-based). */
@@ -464,30 +530,88 @@ size_t ec_pt_line_start_byte(const ec_doc *doc, size_t line) {
     for (i = 0; i < cur->count; i++) {
         const ec_piece *p = &cur->u.leaf.pieces[i];
         if (acc_lines + p->lf_count >= line) {
-            size_t need = line - acc_lines; /* 1-based '\n' inside piece */
+            size_t need = line - acc_lines;
             const char *base = ec_pt_piece_data(doc, p);
-            const char *scan = base;
-            size_t rem = p->len;
-
-            while (need > 0 && rem > 0) {
-                const char *nl = (const char *)memchr(scan, '\n', rem);
-                if (nl == NULL) {
-                    break;
-                }
-                need--;
-                if (need == 0) {
-                    return acc_bytes + (size_t)(nl - base) + 1;
-                }
-                rem -= (size_t)(nl - scan) + 1;
-                scan = nl + 1;
-            }
-            return acc_bytes + p->len;
+            size_t nl_off = ec_pt_find_nth_lf(base, p->len, need);
+            out_loc->leaf = cur;
+            out_loc->piece_idx = i;
+            out_loc->piece_off = nl_off < p->len ? nl_off + 1 : p->len;
+            out_loc->bytes_before_piece = acc_bytes;
+            out_loc->lines_before_piece = acc_lines;
+            return;
         }
         acc_bytes += p->len;
         acc_lines += p->lf_count;
     }
 
-    return doc->total_bytes;
+    out_loc->leaf = doc->last_leaf;
+    out_loc->piece_idx = doc->last_leaf->count > 0 ? doc->last_leaf->count - 1 : 0;
+    out_loc->piece_off =
+        doc->last_leaf->count > 0
+            ? doc->last_leaf->u.leaf.pieces[out_loc->piece_idx].len
+            : 0;
+    out_loc->bytes_before_piece = doc->total_bytes - out_loc->piece_off;
+    out_loc->lines_before_piece = doc->total_lfs;
+}
+
+size_t ec_pt_line_start_byte(const ec_doc *doc, size_t line) {
+    ec_leaf_loc loc;
+    if (line == 0 || doc->total_bytes == 0) {
+        return 0;
+    }
+    ec_pt_locate_line_start(doc, line, &loc);
+    return loc.bytes_before_piece + loc.piece_off;
+}
+
+void ec_pt_line_range(const ec_doc *doc, size_t line, bool include_newline,
+                      ec_range *out_range) {
+    ec_leaf_loc loc;
+    const ec_node *leaf;
+    size_t idx;
+    size_t off;
+    size_t start;
+    size_t cur_byte;
+
+    ec_pt_locate_line_start(doc, line, &loc);
+    start = loc.bytes_before_piece + loc.piece_off;
+    out_range->start = start;
+
+    if (line == doc->total_lfs) {
+        out_range->end = doc->total_bytes;
+        return;
+    }
+
+    /* Scan forward from start across pieces to find the single next '\n'. */
+    leaf = loc.leaf;
+    idx = loc.piece_idx;
+    off = loc.piece_off;
+    cur_byte = start;
+
+    while (leaf != NULL) {
+        while (idx < leaf->count) {
+            const ec_piece *p = &leaf->u.leaf.pieces[idx];
+            if (off < p->len) {
+                if (p->lf_count > 0) {
+                    const char *base = ec_pt_piece_data(doc, p) + off;
+                    size_t rem = p->len - off;
+                    const char *nl = (const char *)memchr(base, '\n', rem);
+                    if (nl != NULL) {
+                        size_t nl_byte = cur_byte + (size_t)(nl - base);
+                        out_range->end = include_newline ? nl_byte + 1 : nl_byte;
+                        return;
+                    }
+                }
+                cur_byte += p->len - off;
+            }
+            idx++;
+            off = 0;
+        }
+        leaf = leaf->u.leaf.next;
+        idx = 0;
+        off = 0;
+    }
+
+    out_range->end = doc->total_bytes;
 }
 
 /* --------------------------------------------------------------------------

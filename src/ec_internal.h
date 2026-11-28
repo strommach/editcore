@@ -28,7 +28,7 @@ static inline size_t ec_max_size(size_t a, size_t b) {
  * B+ Tree Piece Table internals
  * -------------------------------------------------------------------------- */
 
-#define EC_MAX_PIECE_BYTES 65536u
+#define EC_MAX_PIECE_BYTES 32768u
 #define EC_ADD_PAGE_SIZE   65536u
 #define EC_LEAF_MAX        32u
 #define EC_LEAF_BULK       24u
@@ -191,6 +191,8 @@ typedef struct ec_leaf_loc {
 void ec_pt_find_byte(const ec_doc *doc, size_t byte_offset,
                      ec_leaf_loc *out_loc);
 size_t ec_pt_line_start_byte(const ec_doc *doc, size_t line);
+void ec_pt_line_range(const ec_doc *doc, size_t line, bool include_newline,
+                      ec_range *out_range);
 bool ec_pt_validate(const ec_doc *doc);
 
 #endif /* EDITCORE_INTERNAL_H */

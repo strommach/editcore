@@ -45,10 +45,10 @@ all: lib
 $(OBJ_DIR) $(SAN_DIR):
 	@mkdir -p $@
 
-$(OBJ_DIR)/%.o: src/%.c include/editcore.h | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: src/%.c include/editcore.h src/ec_internal.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS_OPT) -fPIC -c $< -o $@
 
-$(SAN_DIR)/%.o: src/%.c include/editcore.h | $(SAN_DIR)
+$(SAN_DIR)/%.o: src/%.c include/editcore.h src/ec_internal.h | $(SAN_DIR)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS_SAN) -c $< -o $@
 
 lib: $(LIB_OUT)
