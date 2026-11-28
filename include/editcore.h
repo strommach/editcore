@@ -203,6 +203,82 @@ void ec_doc_history_clear(ec_doc *doc);
 /* max_entries == 0 means unlimited history. Default is 1024. */
 void ec_doc_history_set_limit(ec_doc *doc, size_t max_entries);
 
+/* --------------------------------------------------------------------------
+ * Multi-Cursor Selections
+ * -------------------------------------------------------------------------- */
+
+typedef struct ec_cursor {
+    size_t anchor;
+    size_t head;
+    size_t desired_col;
+} ec_cursor;
+
+typedef struct ec_sel_set ec_sel_set;
+
+ec_range ec_cursor_range(ec_cursor c);
+
+ec_sel_set *ec_sel_create(const ec_allocator *alloc);
+void ec_sel_destroy(ec_sel_set *sel);
+
+size_t ec_sel_count(const ec_sel_set *sel);
+ec_cursor ec_sel_get(const ec_sel_set *sel, size_t index);
+size_t ec_sel_primary_index(const ec_sel_set *sel);
+ec_status ec_sel_set_primary(ec_sel_set *sel, size_t index);
+
+ec_status ec_sel_set_single(ec_sel_set *sel, size_t anchor, size_t head);
+ec_status ec_sel_add(ec_sel_set *sel, size_t anchor, size_t head);
+void ec_sel_clear_secondary(ec_sel_set *sel);
+
+/* Adjusts all cursor anchors/heads in response to a document edit delta. */
+void ec_sel_apply_delta(ec_sel_set *sel, const ec_edit_delta *delta);
+
+/* Atomically replaces every selected range in doc with text[0..len) and
+ * collapses each cursor to the end of its inserted text. */
+ec_status ec_sel_edit_replace(ec_doc *doc, ec_sel_set *sel, const char *text,
+                              size_t len);
+
+/* --------------------------------------------------------------------------
+ * Extmarks / Range Overlays
+ * -------------------------------------------------------------------------- */
+
+typedef enum ec_gravity {
+    EC_GRAVITY_LEFT = 0,
+    EC_GRAVITY_RIGHT = 1
+} ec_gravity;
+
+typedef struct ec_extmark {
+    uint64_t id;
+    size_t start;
+    size_t end;
+    uint32_t ns;
+    uint32_t tag;
+    uint64_t user_data;
+    ec_gravity start_gravity;
+    ec_gravity end_gravity;
+} ec_extmark;
+
+typedef struct ec_mark_set ec_mark_set;
+
+ec_mark_set *ec_marks_create(const ec_allocator *alloc);
+void ec_marks_destroy(ec_mark_set *marks);
+
+ec_status ec_marks_add(ec_mark_set *marks, ec_extmark mark, uint64_t *out_id);
+ec_status ec_marks_remove(ec_mark_set *marks, uint64_t id);
+void ec_marks_clear_ns(ec_mark_set *marks, uint32_t ns);
+size_t ec_marks_count(const ec_mark_set *marks);
+ec_status ec_marks_get(const ec_mark_set *marks, uint64_t id,
+                       ec_extmark *out_mark);
+
+/* Shifts all marks in response to a document edit delta. */
+void ec_marks_apply_delta(ec_mark_set *marks, const ec_edit_delta *delta);
+
+/* Queries marks overlapping range [start, end). If filter_by_ns is true,
+ * only marks with mark.ns == ns_filter are returned. Writes up to out_cap
+ * marks into out_buf and returns the total number of matching marks. */
+size_t ec_marks_query(const ec_mark_set *marks, ec_range range,
+                      uint32_t ns_filter, bool filter_by_ns,
+                      ec_extmark *out_buf, size_t out_cap);
+
 #ifdef __cplusplus
 }
 #endif
