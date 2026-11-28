@@ -89,7 +89,7 @@ bench: $(BENCH_BINS)
 lua: $(LIB_OUT)
 	@if [ -f bindings/lua/ec_lua.c ]; then \
 		$(CC) $(CFLAGS_BASE) $(CFLAGS_OPT) -fPIC $(LUA_CFLAGS) $(LUA_SO_FLAGS) \
-			bindings/lua/ec_lua.c $(LIB_OUT) -o $(BUILD_DIR)/editcore.$(LUA_SO_EXT); \
+			bindings/lua/ec_lua.c $(LIB_OUT) -o $(BUILD_DIR)/editcore.$(LUA_SO_EXT) && \
 		LUA_CPATH="$(BUILD_DIR)/?.$(LUA_SO_EXT);;" $(LUA_BIN) bindings/lua/test_editcore.lua; \
 	else \
 		echo "Lua bindings not yet present."; \
